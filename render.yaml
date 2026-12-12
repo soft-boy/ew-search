@@ -1,0 +1,16 @@
+# Render Blueprint for ew-search.
+#
+# One Node web service that loads the prebuilt index from data/ and serves the search page.
+# The crawl and index steps are run locally and their output is committed, so a deploy
+# never has to crawl anything.
+services:
+  - type: web
+    name: ew-search
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm run serve
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
