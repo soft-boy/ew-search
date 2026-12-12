@@ -5,20 +5,24 @@ A small search engine built to learn how search engines work. Plain Node.js (24+
 ## Run it
 
 ```bash
-npm run crawl -- https://en.wikipedia.org/wiki/Search_engine 200   # fetch 200 pages into data/pages.json
-npm run index                                                      # build data/index.json
-npm run search -- "web crawler"                                    # search in the terminal
-npm run serve                                                      # search box at http://localhost:4000
+npm run crawl -- --minutes 30 https://en.wikipedia.org/wiki/Search_engine https://www.nasa.gov/   # writes data/pages.jsonl
+npm run index                                                                                     # builds data/index.json
+npm run search -- "web crawler"                                                                   # search in the terminal
+npm run serve                                                                                     # search box at http://localhost:4000
 npm test
 ```
 
-The crawler stays on the seed's site, obeys `robots.txt`, and waits 250 ms between requests.
+The crawler starts from the seed pages and follows links to any site. For every site it obeys `robots.txt` (including `Crawl-delay` and per-page `noindex`/`nofollow`), makes at most one request per second, and keeps at most 500 pages (`--per-host`).
 
 ## Deploy
 
-[render.yaml](render.yaml) describes a free Render web service. The crawled pages and the index in `data/` are committed, so the server starts without crawling. To refresh what is searchable, re-run the crawl and index steps, then commit `data/`.
+[render.yaml](render.yaml) describes a Render web service. `npm run index` writes three compressed files that the server loads at startup, and these are committed so a deploy never has to crawl:
 
-The page text in `data/` comes from Wikipedia and is licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); every search result links to its source article.
+- `data/index.json.gz`: page list (URL, title, length, PageRank) and the vocabulary
+- `data/postings.bin.gz`: the inverted index itself, as packed binary numbers
+- `data/texts.bin.gz`: page text, used only to cut result snippets
+
+The raw crawl (`data/pages.jsonl`) is not committed. To refresh what is searchable, re-run the crawl and index steps, then commit `data/`.
 
 ## How it works
 
@@ -26,7 +30,8 @@ A search engine is four stages. The slow work happens ahead of time (1 and 2) so
 
 | Stage | File | What it does |
 | --- | --- | --- |
-| 1. Crawl | [src/crawl.js](src/crawl.js) | Start at one page, save its text, queue its links, repeat. |
+| 1. Crawl | [src/crawl.js](src/crawl.js) | Start at a few pages, save their text, queue their links, repeat. One polite queue per site. |
+| | [src/robots.js](src/robots.js) | Read each site's `robots.txt` and decide which pages we may fetch. |
 | 2. Index | [src/index.js](src/index.js) | Build the inverted index: for every word, the list of pages containing it. |
 | | [src/pagerank.js](src/pagerank.js) | Score each page's importance from who links to it. |
 | 3. Rank | [src/search.js](src/search.js) | Look up the query's words, score each page (BM25 relevance × link boost), sort. |
@@ -39,5 +44,5 @@ Shared helpers: [src/tokenize.js](src/tokenize.js) turns text into words (used f
 - Stemming, so "crawling" matches "crawler"
 - Phrase search (needs word positions in the index)
 - Typo correction
-- Crawling many sites at once, and re-crawling pages that change
+- Re-crawling pages that change
 - An index that lives on disk instead of being loaded fully into memory

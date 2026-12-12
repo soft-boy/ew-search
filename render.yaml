@@ -7,7 +7,7 @@ services:
   - type: web
     name: ew-search
     runtime: node
-    plan: free
+    plan: standard
     buildCommand: npm install
     startCommand: npm run serve
     healthCheckPath: /

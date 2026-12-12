@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tokenize } from "../src/tokenize.js";
 import { parseHtml } from "../src/html.js";
-import { normalizeUrl, parseRobots } from "../src/crawl.js";
+import { normalizeUrl } from "../src/crawl.js";
+import { isAllowed, parseRobots } from "../src/robots.js";
 import { pagerank } from "../src/pagerank.js";
 import { buildIndex } from "../src/index.js";
 import { openIndex, search } from "../src/search.js";
@@ -23,18 +24,48 @@ test("parseHtml extracts title, canonical, text and absolute links", () => {
   assert.deepEqual(page.links, ["https://x.test/mouse#tail"]);
 });
 
-test("normalizeUrl keeps same-site pages and drops the rest", () => {
-  assert.equal(normalizeUrl("https://x.test/a#top", "x.test"), "https://x.test/a");
-  assert.equal(normalizeUrl("https://other.test/a", "x.test"), null);
-  assert.equal(normalizeUrl("https://x.test/a?edit=1", "x.test"), null);
-  assert.equal(normalizeUrl("https://x.test/wiki/File:a", "x.test"), null);
-  assert.equal(normalizeUrl("https://x.test/a.png", "x.test"), null);
-  assert.equal(normalizeUrl("mailto:a@x.test", "x.test"), null);
+test("normalizeUrl tidies pages and drops what we don't crawl", () => {
+  assert.equal(normalizeUrl("http://x.test/a#top"), "https://x.test/a");
+  assert.equal(normalizeUrl("https://x.test/a?edit=1"), null);
+  assert.equal(normalizeUrl("https://x.test/wiki/File:a"), null);
+  assert.equal(normalizeUrl("https://x.test/a.png"), null);
+  assert.equal(normalizeUrl("mailto:a@x.test"), null);
+  assert.equal(normalizeUrl("https://x.test/" + "a".repeat(300)), null);
 });
 
-test("parseRobots reads only the rules for all bots", () => {
-  const rules = parseRobots("User-agent: evil\nDisallow: /\n\nUser-agent: *\nDisallow: /private/ # hi\nDisallow: /*?x\n");
-  assert.deepEqual(rules, ["/private/"]);
+const robotsTxt = `
+User-agent: evil
+Disallow: /
+
+User-agent: *
+Crawl-delay: 5
+Disallow: /private/ # hi
+Allow: /private/press/
+Disallow: /*.php$
+Disallow:
+
+User-agent: picky-bot
+User-agent: other-bot
+Disallow: /
+Allow: /$
+`;
+
+test("robots.txt: the * group applies when we aren't named", () => {
+  const robots = parseRobots(robotsTxt, "ew-search-bot");
+  assert.equal(robots.crawlDelay, 5);
+  assert.equal(isAllowed(robots, "/"), true);
+  assert.equal(isAllowed(robots, "/private/a"), false);
+  assert.equal(isAllowed(robots, "/private/press/a"), true); // longer rule wins
+  assert.equal(isAllowed(robots, "/a/b.php"), false);
+  assert.equal(isAllowed(robots, "/a/b.php5"), true); // $ means "ends here"
+});
+
+test("robots.txt: a group naming us replaces the * group", () => {
+  const robots = parseRobots(robotsTxt, "picky-bot");
+  assert.equal(robots.crawlDelay, 0);
+  assert.equal(isAllowed(robots, "/"), true);
+  assert.equal(isAllowed(robots, "/anything"), false);
+  assert.deepEqual(parseRobots("", "x").rules, []);
 });
 
 test("pagerank favours the page everyone links to", () => {
@@ -49,7 +80,10 @@ const pages = [
   { url: "https://x.test/dogs", title: "Dogs", text: "Dogs are loyal animals that chase cats.", links: ["https://x.test/cats"] },
   { url: "https://x.test/fish", title: "Fish", text: "Fish swim in water.", links: ["https://x.test/kitty"] },
 ];
-const index = openIndex(buildIndex(pages, { "https://x.test/kitty": "https://x.test/cats" }), pages);
+const index = openIndex(
+  buildIndex(pages, { "https://x.test/kitty": "https://x.test/cats" }),
+  (id) => pages[id].text,
+);
 
 test("search ranks the most relevant page first", () => {
   const results = search(index, "cats");

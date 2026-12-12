@@ -5,28 +5,49 @@
 //   1. Relevance (BM25): how well does this page's text match the query?
 //   2. Importance (PageRank): how much do other pages link to it?
 
+import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { createGunzip, gunzipSync } from "node:zlib";
 import { tokenize } from "./tokenize.js";
 
 const K1 = 1.2; // how quickly repeating a word stops helping
 const B = 0.75; // how much long pages are penalised (0 = not at all, 1 = fully)
 const LINK_WEIGHT = 0.5; // the most-linked page gets up to +50% on its relevance score
 
-// Turn the saved JSON into something ready to query.
-export function openIndex(raw, pages) {
-  return {
-    docs: raw.docs,
-    avgLength: raw.avgLength,
-    postings: new Map(Object.entries(raw.postings)),
-    texts: pages.map((p) => p.text), // kept only to cut snippets from
-    maxRank: Math.max(0, ...raw.docs.map((d) => d.rank)),
-  };
+// Build a ready-to-query index from buildIndex() output held in memory.
+// getText(pageNumber) returns that page's text, used only to cut snippets.
+export function openIndex(built, getText) {
+  const postings = new Map(Object.entries(built.postings).map(([word, list]) => [word, Uint32Array.from(list)]));
+  return ready(built, postings, getText);
 }
 
+function ready({ docs, avgLength }, postings, getText) {
+  return { docs, avgLength, postings, getText, maxRank: docs.reduce((max, d) => Math.max(max, d.rank), 0) };
+}
+
+// Unzip a file piece by piece straight into one block of exactly the right
+// size. (Unzipping it in one go would briefly need twice the memory.)
+async function unzipInto(file, bytes) {
+  const block = Buffer.from(new ArrayBuffer(bytes));
+  let filled = 0;
+  for await (const chunk of createReadStream(file).pipe(createGunzip())) filled += chunk.copy(block, filled);
+  return block;
+}
+
+// Load the three files written by `node src/index.js`.
 export async function loadIndex(dir = "data") {
-  const raw = JSON.parse(await readFile(`${dir}/index.json`, "utf8"));
-  const { pages } = JSON.parse(await readFile(`${dir}/pages.json`, "utf8"));
-  return openIndex(raw, pages);
+  const saved = JSON.parse(gunzipSync(await readFile(`${dir}/index.json.gz`)).toString());
+  const { words, starts } = saved.postings;
+
+  // One big block holding every word's list; each word gets a window onto its part.
+  const block = await unzipInto(`${dir}/postings.bin.gz`, starts.at(-1) * 4);
+  const numbers = new Uint32Array(block.buffer);
+  const postings = new Map(words.map((word, i) => [word, numbers.subarray(starts[i], starts[i + 1])]));
+
+  // All page text as raw bytes; a page's text is decoded only when a snippet is needed.
+  const offsets = saved.textOffsets;
+  const store = await unzipInto(`${dir}/texts.bin.gz`, offsets.at(-1));
+  return ready(saved, postings, (id) => store.toString("utf8", offsets[id], offsets[id + 1]));
 }
 
 export function search(index, query, limit = 10) {
@@ -42,9 +63,12 @@ export function search(index, query, limit = 10) {
     if (!list) continue;
 
     // IDF: a rare word ("pagerank") tells us much more than a common one ("page").
-    const idf = Math.log(1 + (n - list.length + 0.5) / (list.length + 0.5));
+    const pagesWithWord = list.length / 2; // the list is page, count, page, count, ...
+    const idf = Math.log(1 + (n - pagesWithWord + 0.5) / (pagesWithWord + 0.5));
 
-    for (const [id, count] of list) {
+    for (let i = 0; i < list.length; i += 2) {
+      const id = list[i];
+      const count = list[i + 1];
       // More occurrences = better, with diminishing returns, and adjusted so
       // long pages don't win just by containing more of everything.
       const tf = (count * (K1 + 1)) / (count + K1 * (1 - B + (B * docs[id].length) / avgLength));
@@ -71,7 +95,7 @@ export function search(index, query, limit = 10) {
       ...r,
       url: docs[r.id].url,
       title: docs[r.id].title,
-      snippet: snippet(index.texts[r.id], words),
+      snippet: snippet(index.getText(r.id), words),
     }));
 }
 

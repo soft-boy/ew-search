@@ -1,1 +1,4 @@
 node_modules/
+# Raw crawl output: large, and only needed to rebuild the index
+data/pages.jsonl
+data/aliases.json
