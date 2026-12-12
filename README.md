@@ -1,6 +1,6 @@
 # ew-search
 
-A small search engine built to learn how search engines work. Plain Node.js (24+), no dependencies.
+A small search engine built to learn how search engines work. Plain Node.js (24+), no dependencies to install; the page is styled with daisyUI loaded from a CDN.
 
 ## Run it
 
@@ -16,11 +16,12 @@ The crawler starts from the seed pages and follows links to any site. For every 
 
 ## Deploy
 
-[render.yaml](render.yaml) describes a Render web service. `npm run index` writes three compressed files that the server loads at startup, and these are committed so a deploy never has to crawl:
+[render.yaml](render.yaml) describes a Render web service. `npm run index` writes four compressed files that the server loads at startup, and these are committed so a deploy never has to crawl:
 
 - `data/index.json.gz`: page list (URL, title, length, PageRank) and the vocabulary
 - `data/postings.bin.gz`: the inverted index itself, as packed binary numbers
 - `data/texts.bin.gz`: page text, used only to cut result snippets
+- `data/suggest.json.gz`: autocomplete phrases and the top 5 for every prefix
 
 The raw crawl (`data/pages.jsonl`) is not committed. To refresh what is searchable, re-run the crawl and index steps, then commit `data/`.
 
@@ -36,6 +37,7 @@ A search engine is four stages. The slow work happens ahead of time (1 and 2) so
 | | [src/pagerank.js](src/pagerank.js) | Score each page's importance from who links to it. |
 | 3. Rank | [src/search.js](src/search.js) | Look up the query's words, score each page (BM25 relevance × link boost), sort. |
 | 4. Serve | [src/server.js](src/server.js), [src/cli.js](src/cli.js) | Show results in a web page or the terminal. |
+| Autocomplete | [src/autocomplete.js](src/autocomplete.js) | Collect popular phrases from page titles, build a trie that caches the top 5 for every prefix, and answer each keystroke with one lookup. |
 
 Shared helpers: [src/tokenize.js](src/tokenize.js) turns text into words (used for both pages and queries), and [src/html.js](src/html.js) pulls title, text and links out of HTML.
 

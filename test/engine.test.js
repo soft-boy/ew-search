@@ -7,6 +7,7 @@ import { isAllowed, parseRobots } from "../src/robots.js";
 import { pagerank } from "../src/pagerank.js";
 import { buildIndex } from "../src/index.js";
 import { openIndex, search } from "../src/search.js";
+import { Trie, buildSuggestions, collectPhrases, normalizePrefix, openSuggestions } from "../src/autocomplete.js";
 
 test("tokenize lowercases, strips accents and drops stopwords", () => {
   assert.deepEqual(tokenize("The Café is OPEN, at 9!"), ["cafe", "open"]);
@@ -100,4 +101,42 @@ test("search prefers pages containing every query word", () => {
 test("links through an alias still count towards pagerank", () => {
   const [cats, dogs, fish] = index.docs;
   assert.ok(cats.rank > dogs.rank && cats.rank > fish.rank);
+});
+
+test("trie returns the most popular completions of a prefix", () => {
+  const trie = new Trie(2);
+  for (const phrase of ["true", "try", "tree", "toy", "win"]) trie.insert(phrase); // most popular first
+  assert.deepEqual(trie.suggest("tr"), ["true", "try"]);
+  assert.deepEqual(trie.suggest("t"), ["true", "try"]);
+  assert.deepEqual(trie.suggest("to"), ["toy"]);
+  assert.deepEqual(trie.suggest("x"), []);
+  assert.deepEqual(trie.toTable().get("tre"), ["tree"]);
+});
+
+const titled = [
+  { url: "https://a.test/1", title: "Black Holes - Space Site" },
+  { url: "https://a.test/2", title: "How Black Holes Form - Space Site" },
+  { url: "https://a.test/3", title: "The Moon - Space Site" },
+  { url: "https://a.test/4", title: "Mars - Space Site" },
+  { url: "https://a.test/5", title: "Venus - Space Site" },
+  { url: "https://b.test/1", title: "Black Holes Explained | B News" },
+  { url: "https://c.test/1", title: "NASA's guide to black holes" },
+];
+
+test("collectPhrases ranks phrases by how many sites use them, not by repetition", () => {
+  const phrases = collectPhrases(titled);
+  const score = Object.fromEntries(phrases);
+  assert.equal(phrases[0][0], "black holes");
+  assert.equal(score["black holes"], 4); // a.test twice, b.test, c.test
+  assert.equal(score["space site"], 3); // five titles on one site still count as 3
+  assert.equal(score["how"], undefined); // weak on its own...
+  assert.equal(score["holes form"], undefined); // ...and one-off phrases are dropped
+});
+
+test("suggestions match what was typed, ignoring case and punctuation", () => {
+  const suggest = openSuggestions(buildSuggestions(titled));
+  assert.equal(suggest("Bl")[0], "black holes");
+  assert.equal(suggest("  BLACK  h")[0], "black holes");
+  assert.deepEqual(suggest("zebra"), []);
+  assert.equal(normalizePrefix("NASA's  Guide"), "nasa guide");
 });

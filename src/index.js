@@ -18,6 +18,7 @@ import { gzipSync } from "node:zlib";
 import { createInterface } from "node:readline";
 import { tokenize } from "./tokenize.js";
 import { pagerank } from "./pagerank.js";
+import { buildSuggestions } from "./autocomplete.js";
 
 // A word in the title says more about a page than the same word in the body,
 // so each title word counts as if it appeared this many times.
@@ -94,4 +95,9 @@ if (import.meta.main) {
   await writeFile("data/postings.bin.gz", gzipSync(Buffer.from(packed.buffer)));
   await writeFile("data/index.json.gz", gzipSync(JSON.stringify(index)));
   console.log(`Indexed ${index.docs.length} pages, ${words.length} distinct words`);
+
+  // Autocomplete: the top suggestions for every prefix, worked out ahead of time.
+  const suggestions = buildSuggestions(pages);
+  await writeFile("data/suggest.json.gz", gzipSync(JSON.stringify(suggestions)));
+  console.log(`Autocomplete: ${suggestions.phrases.length} phrases, ${Object.keys(suggestions.prefixes).length} prefixes`);
 }

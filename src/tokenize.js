@@ -3,7 +3,7 @@
 // otherwise "Café" in a page would never match "cafe" in a query.
 
 // Words so common they say nothing about what a page is about.
-const STOPWORDS = new Set(
+export const STOPWORDS = new Set(
   "a an and are as at be but by for from has have in is it its of on or that the this to was were will with".split(" "),
 );
 
